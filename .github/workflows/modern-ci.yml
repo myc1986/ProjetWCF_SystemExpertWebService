@@ -36,6 +36,8 @@ jobs:
         working-directory: ProjetWCF_SystemExpertWebService
       - run: python modern/tests/smoke.py
         working-directory: ProjetWCF_SystemExpertWebService
+      - run: python -m unittest discover -s . -v
+        working-directory: ProjetWCF_SystemExpertWebService/modern/benchmark
   postgres-history:
     runs-on: ubuntu-latest
     services:

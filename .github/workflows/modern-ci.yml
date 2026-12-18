@@ -1,0 +1,79 @@
+name: Modernisation .NET
+on:
+  push:
+    branches: [expert/roadmap-modernisation]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: ProjetWCF_SystemExpertWebService
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIQuestionnaireWebExpert
+          ref: 9571c9b05cde8ab9df9ed3fa89e31211dbc9ca13
+          path: APIQuestionnaireWebExpert
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIWebServiceSystemExpertCSharp
+          ref: b866d3400412e3f86ea478a71f8036d36885421d
+          path: APIWebServiceSystemExpertCSharp
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '11.0.101'
+      - run: dotnet build modern/src/Expert.Server --configuration Release
+        working-directory: ProjetWCF_SystemExpertWebService
+      - run: dotnet run --project modern/tests/Expert.Server.Tests --configuration Release
+        working-directory: ProjetWCF_SystemExpertWebService
+      - run: python modern/tests/smoke.py
+        working-directory: ProjetWCF_SystemExpertWebService
+      - run: python -m unittest discover -s . -v
+        working-directory: ProjetWCF_SystemExpertWebService/modern/benchmark
+      - run: python -m unittest discover -s . -v
+        working-directory: ProjetWCF_SystemExpertWebService/modern/migration
+  postgres-history:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: expert_test
+          POSTGRES_PASSWORD: synthetic_test_only
+          POSTGRES_DB: expert_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U expert_test -d expert_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: ProjetWCF_SystemExpertWebService
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIQuestionnaireWebExpert
+          ref: 9571c9b05cde8ab9df9ed3fa89e31211dbc9ca13
+          path: APIQuestionnaireWebExpert
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIWebServiceSystemExpertCSharp
+          ref: b866d3400412e3f86ea478a71f8036d36885421d
+          path: APIWebServiceSystemExpertCSharp
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '11.0.101'
+      - run: dotnet run --project modern/tests/Expert.Postgres.Tests -c Release
+        working-directory: ProjetWCF_SystemExpertWebService
+        env:
+          EXPERT_TEST_DATABASE: Host=127.0.0.1;Port=5432;Database=expert_test;Username=expert_test;Password=synthetic_test_only

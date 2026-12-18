@@ -36,7 +36,7 @@ builder.Services.AddHttpClient<IHistoryModelClient, HistoryModelClient>(http =>
 {
     http.Timeout = TimeSpan.FromSeconds(10);
     http.MaxResponseContentBufferSize = 65536;
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
 builder.Services.AddSingleton<HistoryAnswerService>();
 builder.Services.AddTransient<BudgetedHistoryService>();
 builder.Services.AddProblemDetails();

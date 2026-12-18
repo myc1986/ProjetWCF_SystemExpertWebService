@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 
@@ -43,7 +42,7 @@ public sealed class HistoryModelClient(HttpClient http) : IHistoryModelClient
                 ["stream"] = false,
                 [model.UseMaxTokensCompatibility ? "max_tokens" : "max_completion_tokens"] = model.MaxOutputTokens
             };
-            request.Content = JsonContent.Create(body);
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             using var response = await http.SendAsync(request, ct);
             if (response.StatusCode is HttpStatusCode.PaymentRequired or HttpStatusCode.TooManyRequests)
                 return new(SelectionOutcome.ProviderQuota);

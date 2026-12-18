@@ -27,7 +27,7 @@ public sealed class BudgetedHistoryService(HistoryAnswerService history, IQuesti
              !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(m.CredentialEnvironmentVariable)))))
             .GroupBy(m => m.Id, StringComparer.Ordinal).Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         var language = string.IsNullOrWhiteSpace(locale) ? "fr" : locale.Trim();
-        var eligible = AiRoutingPolicy.Eligible(configured.Select(m => m.Policy), language, estimates, now, settings.AllowExternal, settings.Criteria);
+        var eligible = AiRoutingPolicy.Eligible(configured.Select(m => m.Policy), language, estimates, now, settings.AllowExternal && settings.MonthlyBudgetEur > 0m, settings.Criteria);
         if (eligible.Count == 0) return Human(source.Id, "no_eligible_model");
         var selected = eligible.FirstOrDefault(m =>
             ledger.TryReserve(now, Math.Max(0m, settings.MonthlyBudgetEur), m.MaximumChargeEur));

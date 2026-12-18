@@ -27,7 +27,7 @@ jobs:
           repository: myc1986/APIWebServiceSystemExpertCSharp
           ref: 4d5e84e28bf345843e428917a33266e87aaf7b73
           path: APIWebServiceSystemExpertCSharp
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '11.0.101'
       - run: dotnet build modern/src/Expert.Server --configuration Release

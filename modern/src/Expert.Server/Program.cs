@@ -116,14 +116,20 @@ questions.MapGet("/{id:guid}/review", (Guid id, IQuestionRepository repository) 
         ? Results.Ok(new ReviewCandidateDto(q.Id, q.Text, q.Candidate!, q.AnswerRevision!.Value))
         : Results.NotFound();
 });
-questions.MapPost("/{id:guid}/review", (Guid id, ReviewDecision request, IQuestionRepository repository) =>
-    repository.TryReview(id, request.Revision, request.Approve, DateTimeOffset.UtcNow) switch
+questions.MapPost("/{id:guid}/review", (Guid id, ReviewDecision request, IQuestionRepository repository, IHumanFallbackQueue queue) =>
+{
+    var now = DateTimeOffset.UtcNow;
+    var result = repository.TryReview(id, request.Revision, request.Approve, now);
+    if (result == ReviewResult.Applied && request.Approve)
+        queue.TryResolveOriginalQuestion(id, request.Revision, now);
+    return result switch
     {
         ReviewResult.Applied => Results.NoContent(),
         ReviewResult.Missing => Results.NotFound(),
         ReviewResult.Conflict => Results.Conflict(new { code = "stale_or_missing_candidate" }),
         _ => Results.BadRequest(new { code = "invalid_review" })
-    });
+    };
+});
 app.Run();
 
 static QuestionDto ToDto(Question q) => new(q.Id, q.Text, q.VerifiedAnswer, q.State switch

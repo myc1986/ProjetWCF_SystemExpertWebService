@@ -10,8 +10,11 @@ public sealed class BudgetedHistoryService(HistoryAnswerService history, IQuesti
     {
         var result = history.Ask(text);
         if (result.Outcome != AskOutcome.VerifiedHistory)
+        {
+            var pending = humanQueue.GetOrCreate(result.QuestionId, "no_verified_source", DateTimeOffset.UtcNow);
             return new(result.QuestionId, result.Outcome == AskOutcome.PendingVerification ? "pending_verification" : "pending_human",
-                null, null, null, "no_verified_source");
+                null, null, pending.Id, "no_verified_source");
+        }
         var source = questions.Find(result.QuestionId);
         if (source is null || source.State != QuestionState.Verified)
             return Human(result.QuestionId, "source_unavailable");

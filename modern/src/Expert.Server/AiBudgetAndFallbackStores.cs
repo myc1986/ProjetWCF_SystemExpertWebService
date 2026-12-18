@@ -47,6 +47,16 @@ public sealed class InMemoryHumanFallbackQueue : IHumanFallbackQueue
         lock (gate) return requests.Values.Where(t => t.ResolvedAt is null).OrderBy(t => t.CreatedAt).Take(limit).ToArray();
     }
 
+    public bool TryResolveOriginalQuestion(Guid questionId, Guid verifiedRevision, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            var item = requests.Values.FirstOrDefault(x => x.QuestionId == questionId &&
+                x.ResolvedAt is null && x.Reason == "no_verified_source");
+            return item is not null && TryResolve(item.Id, verifiedRevision, now);
+        }
+    }
+
     public bool TryResolve(Guid requestId, Guid verifiedRevision, DateTimeOffset now)
     {
         if (verifiedRevision == Guid.Empty) return false;
@@ -119,6 +129,16 @@ public sealed class PostgresHumanFallbackQueue(NpgsqlDataSource dataSource) : IH
         if (verifiedRevision == Guid.Empty) return false;
         using var cmd = dataSource.CreateCommand("UPDATE expert_human_fallback SET resolved_at=@now,verified_revision=@revision WHERE id=@id AND resolved_at IS NULL");
         cmd.Parameters.AddWithValue("id", requestId);
+        cmd.Parameters.AddWithValue("revision", verifiedRevision);
+        cmd.Parameters.AddWithValue("now", now.ToUniversalTime());
+        return cmd.ExecuteNonQuery() == 1;
+    }
+
+    public bool TryResolveOriginalQuestion(Guid questionId, Guid verifiedRevision, DateTimeOffset now)
+    {
+        if (verifiedRevision == Guid.Empty) return false;
+        using var cmd = dataSource.CreateCommand("UPDATE expert_human_fallback SET resolved_at=@now,verified_revision=@revision WHERE question_id=@question AND resolved_at IS NULL AND reason='no_verified_source'");
+        cmd.Parameters.AddWithValue("question", questionId);
         cmd.Parameters.AddWithValue("revision", verifiedRevision);
         cmd.Parameters.AddWithValue("now", now.ToUniversalTime());
         return cmd.ExecuteNonQuery() == 1;

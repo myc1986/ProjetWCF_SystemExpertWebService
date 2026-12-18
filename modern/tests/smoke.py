@@ -53,6 +53,8 @@ with subprocess.Popen(
         assert review["candidate"] == "oui"
         assert call(item + "/review", {"revision": "00000000-0000-0000-0000-000000000001", "approve": True})[0] == 409
         assert call(item + "/review", {"revision": review["revision"], "approve": True})[0] == 204
+        original = call("/api/v1/human-fallback/" + q["humanRequestId"])[1]
+        assert original["outcome"] == "resolved_human" and original["answer"] == "oui"
         answer = call(ask, {"text": "QUESTION DE TEST"})[1]
         assert answer["outcome"] == "pending_human" and answer["answer"] is None and answer["humanRequestId"]
         assert answer["questionId"] == q["questionId"]

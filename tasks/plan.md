@@ -25,3 +25,6 @@
 - Chaque lot ci-dessous doit être découpé en PR courtes, vérifié par CI et accepté après démonstration.
 ## Coordination
 Global (proposé) : https://github.com/myc1986/APIWebServiceSystemExpertCSharp/blob/expert/roadmap-modernisation/tasks/roadmap-global.md
+
+## Actualisation 18/12/2026
+W1/W2 : socle .NET 11, tests trois OS et PostgreSQL, provenance IA stricte, budget zéro, secours humain et réexamen vérifié validés en démonstration. W3 : préparation hors ligne des exports existants mise en place, données fictives uniquement; import transactionnel, extraction réelle et revue restent ouverts. W4/W5 : bloquants avant tout déploiement (identité, propriété des ressources, audit, TLS, tests de charge et restauration). La nouvelle CI du dépôt central n'autorise aucun passage en production.

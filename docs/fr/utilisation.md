@@ -1,0 +1,2 @@
+# Manuel API de démonstration
+Racine http://127.0.0.1:5080. GET /health/live vérifie le processus. POST /api/v1/questions avec JSON {"text":"Question"} crée et renvoie id, text, answer; GET /api/v1/questions/{id} consulte; GET /api/v1/questions?offset=0&limit=50 liste; POST /api/v1/questions/{id}/answer avec {"text":"Réponse"} retourne 204. 400 entrée invalide, 404 absent, 409 doublon/conflit. État volatil; ne pas utiliser de données personnelles. Cette tranche ne couvre pas encore CRUD historique complet, XML/SOAP ni l'inférence.

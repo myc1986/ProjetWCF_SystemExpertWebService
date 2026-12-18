@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../../../APIQuestionnaireWebExpert/modern/src/Expert.Domain/Expert.Domain.csproj" />
+    <ProjectReference Include="../../../../APIWebServiceSystemExpertCSharp/modern/src/Expert.Sdk/Expert.Sdk.csproj" />
+  </ItemGroup>
+</Project>

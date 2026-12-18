@@ -1,0 +1,38 @@
+name: Modernisation .NET
+on:
+  push:
+    branches: [expert/roadmap-modernisation]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: ProjetWCF_SystemExpertWebService
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIQuestionnaireWebExpert
+          ref: bbbd91b2a96750eb3791c5c45a48e4a37425dbda
+          path: APIQuestionnaireWebExpert
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: myc1986/APIWebServiceSystemExpertCSharp
+          ref: 4d5e84e28bf345843e428917a33266e87aaf7b73
+          path: APIWebServiceSystemExpertCSharp
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - run: dotnet build modern/src/Expert.Server --configuration Release
+        working-directory: ProjetWCF_SystemExpertWebService
+      - run: dotnet run --project modern/tests/Expert.Server.Tests --configuration Release
+        working-directory: ProjetWCF_SystemExpertWebService
+      - run: python modern/tests/smoke.py
+        working-directory: ProjetWCF_SystemExpertWebService

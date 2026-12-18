@@ -13,32 +13,70 @@ builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = 32768;
 });
 var historyConnection = builder.Configuration.GetConnectionString("ExpertHistory");
+var aiSettings = builder.Configuration.GetSection("Ai").Get<AiSettings>() ?? new AiSettings();
+if (aiSettings.MonthlyBudgetEur is < 0m or > 1_000_000m)
+    throw new InvalidOperationException("Invalid AI monthly budget.");
 if (string.IsNullOrWhiteSpace(historyConnection))
+{
+    if (aiSettings.MonthlyBudgetEur > 0m)
+        throw new InvalidOperationException("Positive AI budget requires durable shared storage.");
     builder.Services.AddSingleton<IQuestionRepository, InMemoryQuestionRepository>();
+    builder.Services.AddSingleton<IAiBudgetLedger, InMemoryAiBudgetLedger>();
+    builder.Services.AddSingleton<IHumanFallbackQueue, InMemoryHumanFallbackQueue>();
+}
 else
 {
     builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(historyConnection));
     builder.Services.AddSingleton<IQuestionRepository, PostgresQuestionRepository>();
+    builder.Services.AddSingleton<IAiBudgetLedger, PostgresAiBudgetLedger>();
+    builder.Services.AddSingleton<IHumanFallbackQueue, PostgresHumanFallbackQueue>();
 }
+builder.Services.AddSingleton(aiSettings);
+builder.Services.AddHttpClient<IHistoryModelClient, HistoryModelClient>(http =>
+{
+    http.Timeout = TimeSpan.FromSeconds(10);
+    http.MaxResponseContentBufferSize = 65536;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<HistoryAnswerService>();
+builder.Services.AddTransient<BudgetedHistoryService>();
 builder.Services.AddProblemDetails();
 var app = builder.Build();
 app.UseExceptionHandler();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
-app.MapPost("/api/v1/ask", (CreateQuestion request, HistoryAnswerService history) =>
+app.MapPost("/api/v1/ask", async (AskQuestion request, BudgetedHistoryService history, CancellationToken ct) =>
 {
-    try
-    {
-        var result = history.Ask(request.Text);
-        var outcome = result.Outcome switch
-        {
-            AskOutcome.VerifiedHistory => "verified_history",
-            AskOutcome.PendingVerification => "pending_verification",
-            _ => "pending_human"
-        };
-        return Results.Ok(new HistoryAnswerDto(result.QuestionId, outcome, result.Answer, result.VerifiedAt));
-    }
+    try { return Results.Ok(await history.AskAsync(request.Text, request.Locale, ct)); }
     catch (ArgumentException) { return Results.BadRequest(new { code = "invalid_text" }); }
+});
+// Demo routes: listing and resolving tasks are expert-only in the future authenticated deployment.
+app.MapGet("/api/v1/human-fallback", (IHumanFallbackQueue queue, IQuestionRepository repository) =>
+{
+    var tasks = new List<HumanFallbackTaskDto>();
+    foreach (var item in queue.Pending(100))
+    {
+        var q = repository.Find(item.QuestionId);
+        if (q?.State == QuestionState.Verified)
+            tasks.Add(new HumanFallbackTaskDto(item.Id, q.Id, q.Text, item.Reason, q.VerifiedAnswer!, q.AnswerRevision!.Value, q.VerifiedAt!.Value));
+    }
+    return Results.Ok(tasks);
+});
+app.MapGet("/api/v1/human-fallback/{id:guid}", (Guid id, IHumanFallbackQueue queue, IQuestionRepository repository) =>
+{
+    var task = queue.Find(id);
+    if (task is null) return Results.NotFound();
+    var q = repository.Find(task.QuestionId);
+    if (task.ResolvedAt is not null && q?.State == QuestionState.Verified && task.VerifiedRevision == q.AnswerRevision)
+        return Results.Ok(new HumanFallbackStatusDto(id, q.Id, "resolved_human", q.VerifiedAnswer, q.VerifiedAt, task.ResolvedAt));
+    return Results.Ok(new HumanFallbackStatusDto(id, task.QuestionId, "pending_human", null, null, null));
+});
+app.MapPost("/api/v1/human-fallback/{id:guid}/resolve", (Guid id, ResolveHumanFallback request, IHumanFallbackQueue queue, IQuestionRepository repository) =>
+{
+    var task = queue.Find(id);
+    if (task is null) return Results.NotFound();
+    var q = repository.Find(task.QuestionId);
+    if (q?.State != QuestionState.Verified || q.AnswerRevision != request.Revision)
+        return Results.Conflict(new { code = "source_unavailable" });
+    return queue.TryResolve(id, request.Revision, DateTimeOffset.UtcNow) ? Results.NoContent() : Results.Conflict();
 });
 var questions = app.MapGroup("/api/v1/questions");
 questions.MapGet("/", (IQuestionRepository repository, int? offset, int? limit) =>

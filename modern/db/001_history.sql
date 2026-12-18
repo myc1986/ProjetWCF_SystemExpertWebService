@@ -11,3 +11,19 @@ CREATE TABLE IF NOT EXISTS expert_question (
         OR (candidate IS NOT NULL AND revision IS NOT NULL)
     )
 );
+
+CREATE TABLE IF NOT EXISTS expert_ai_budget (
+    month_start date PRIMARY KEY,
+    reserved_eur numeric(20,6) NOT NULL CHECK (reserved_eur >= 0)
+);
+CREATE TABLE IF NOT EXISTS expert_human_fallback (
+    id uuid PRIMARY KEY,
+    question_id uuid NOT NULL REFERENCES expert_question(id),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 100),
+    created_at timestamptz NOT NULL,
+    resolved_at timestamptz NULL,
+    verified_revision uuid NULL,
+    CHECK ((resolved_at IS NULL) = (verified_revision IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS expert_human_fallback_pending_question
+    ON expert_human_fallback(question_id) WHERE resolved_at IS NULL;

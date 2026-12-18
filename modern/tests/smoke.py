@@ -54,8 +54,15 @@ with subprocess.Popen(
         assert call(item + "/review", {"revision": "00000000-0000-0000-0000-000000000001", "approve": True})[0] == 409
         assert call(item + "/review", {"revision": review["revision"], "approve": True})[0] == 204
         answer = call(ask, {"text": "QUESTION DE TEST"})[1]
-        assert answer["outcome"] == "verified_history" and answer["answer"] == "oui" and answer["verifiedAt"]
+        assert answer["outcome"] == "pending_human" and answer["answer"] is None and answer["humanRequestId"]
         assert answer["questionId"] == q["questionId"]
+        fallback = "/api/v1/human-fallback/" + answer["humanRequestId"]
+        assert call(fallback)[1]["answer"] is None
+        task = next(t for t in call("/api/v1/human-fallback")[1] if t["requestId"] == answer["humanRequestId"])
+        assert task["verifiedAnswer"] == "oui"
+        assert call(fallback + "/resolve", {"revision": task["verifiedRevision"]})[0] == 204
+        resolved = call(fallback)[1]
+        assert resolved["outcome"] == "resolved_human" and resolved["answer"] == "oui" and resolved["verifiedAt"]
         assert call(ask, {"text": "question sans rapport"})[1]["answer"] is None
         assert call(path + "?offset=-1")[0] == 400
         print("Verified history HTTP smoke passed")

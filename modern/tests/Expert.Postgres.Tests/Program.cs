@@ -23,14 +23,27 @@ using (var dataSource = NpgsqlDataSource.Create(connection))
     var rev = repo.Find(id)!.AnswerRevision!.Value;
     Check(repo.TryReview(id, Guid.NewGuid(), true, DateTimeOffset.UtcNow) == ReviewResult.Conflict, "Stale validation");
     Check(repo.TryReview(id, rev, true, DateTimeOffset.UtcNow) == ReviewResult.Applied, "Approval");
+    var queue = new PostgresHumanFallbackQueue(dataSource);
+    var task = queue.GetOrCreate(id, "insufficient_credit", DateTimeOffset.UtcNow);
+    Check(queue.GetOrCreate(id, "provider_quota", DateTimeOffset.UtcNow).Id == task.Id, "Durable pending deduplication");
+    var budget = new PostgresAiBudgetLedger(dataSource);
+    var month = new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    var reservations = new bool[16];
+    Parallel.For(0, reservations.Length, i => reservations[i] = budget.TryReserve(month, 0.3m, 0.1m));
+    Check(reservations.Count(x => x) == 3, "Durable atomic budget");
 }
 using (var dataSource = NpgsqlDataSource.Create(connection))
 {
     var recovered = new HistoryAnswerService(new PostgresQuestionRepository(dataSource)).Ask(scenario);
     Check(recovered.QuestionId == id && recovered.Outcome == AskOutcome.VerifiedHistory, "New process-equivalent datasource restores source");
     Check(recovered.Answer == "synthetic verified fact" && recovered.VerifiedAt is not null, "Exact verified historical answer");
+    var queue = new PostgresHumanFallbackQueue(dataSource);
+    var task = queue.Pending(100).Single(x => x.QuestionId == id);
+    var q = new PostgresQuestionRepository(dataSource).Find(id)!;
+    Check(queue.TryResolve(task.Id, q.AnswerRevision!.Value, DateTimeOffset.UtcNow), "Fallback survives datasource reopen and resolves");
+    Check(new PostgresAiBudgetLedger(dataSource).TryReserve(new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero), 0.3m, 0.1m) == false, "Budget survives datasource reopen");
     Check(new HistoryAnswerService(new PostgresQuestionRepository(dataSource)).Ask(scenario + " unrelated").Answer is null, "Unknown withheld");
 }
-Console.WriteLine("9 durable history checks passed.");
+Console.WriteLine("13 durable history and budget checks passed.");
 
 static void Check(bool condition, string name) { if (!condition) throw new Exception(name); }

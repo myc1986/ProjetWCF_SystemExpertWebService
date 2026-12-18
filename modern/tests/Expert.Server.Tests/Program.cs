@@ -57,6 +57,23 @@ var quota = await selected.AskAsync("café", "fr", default);
 Check(quota.Reason == "provider_quota" && quota.Answer is null && quota.HumanRequestId == fallback.HumanRequestId, "Quota fallback deduplicates");
 model.Outcome = SelectionOutcome.NoMatch;
 Check((await selected.AskAsync("café", "fr", default)).Reason == "model_no_match", "No AI match goes human");
+Check(supported.Origin == "ai_from_verified_human" && supported.SourceRevision == revision, "Provenance and revision");
+model.Delay = true;
+var shortDeadline = new BudgetedHistoryService(history, repo, new AiSettings { Models = [free], MaximumProcessingMilliseconds = 100 }, ledger, queue, model);
+Check((await shortDeadline.AskAsync("café", "fr", default)).Reason == "provider_timeout", "Slow provider -> human");
+model.Delay = false;
+model.Throw = true;
+Check((await selected.AskAsync("café", "fr", default)).Reason == "provider_unavailable", "Unexpected model failure -> human");
+model.Throw = false;
+var reassess = new InMemoryHumanReassessmentRepository();
+var request = reassess.Create(first.QuestionId, revision, "Café");
+Check(reassess.Create(first.QuestionId, revision, "Café").Request.Id == request.Request.Id, "Pending human reassessment reused");
+Check(reassess.TryAnswer(request.Request.Id, "new human response") == AnswerResult.Applied, "New human answer");
+var draft = reassess.Find(request.Request.Id)!.Request;
+Check(draft.VerifiedAnswer is null, "Reassessment candidate withheld");
+Check(reassess.TryReview(request.Request.Id, Guid.NewGuid(), true, DateTimeOffset.UtcNow) == ReviewResult.Conflict, "Stale review rejected");
+Check(reassess.TryReview(request.Request.Id, draft.AnswerRevision!.Value, true, DateTimeOffset.UtcNow) == ReviewResult.Applied, "Human reassessment verified");
+Check(reassess.Find(request.Request.Id)!.Request.VerifiedAnswer == "new human response" && repo.Find(first.QuestionId)!.VerifiedAnswer == "verified exact answer", "Independent verified response");
 var before = model.Calls;
 Check((await selected.AskAsync("never seen question", "fr", default)).Answer is null && model.Calls == before, "Unknown never spends");
 Check(queue.TryResolve(fallback.HumanRequestId!.Value, revision, DateTimeOffset.UtcNow), "Human resolves existing source task");
@@ -64,7 +81,7 @@ Check(queue.Find(fallback.HumanRequestId.Value)?.ResolvedAt is not null, "Human 
 var reservations = new bool[20];
 Parallel.For(0, reservations.Length, i => reservations[i] = ledger.TryReserve(DateTimeOffset.UtcNow, 0.30m, 0.10m));
 Check(reservations.Count(x=>x) == 3, "Monthly budget atomic cap");
-Console.WriteLine("26 history, routing and repository checks passed.");
+Console.WriteLine("35 history, routing and repository checks passed.");
 
 static void Check(bool condition, string name) { if (!condition) throw new Exception(name); }
 
@@ -73,9 +90,13 @@ sealed class FakeModel : IHistoryModelClient
     public int Calls { get; private set; }
     public string? LastModel { get; private set; }
     public SelectionOutcome Outcome { get; set; } = SelectionOutcome.Selected;
-    public Task<SelectionResult> SelectAsync(ModelSettings model, SelectionInput input, CancellationToken ct)
+    public bool Delay { get; set; }
+    public bool Throw { get; set; }
+    public async Task<SelectionResult> SelectAsync(ModelSettings model, SelectionInput input, CancellationToken ct)
     {
         Calls++; LastModel = model.Id;
-        return Task.FromResult(new SelectionResult(Outcome, Outcome == SelectionOutcome.Selected ? input.SourceId : null));
+        if (Throw) throw new InvalidOperationException("synthetic model failure");
+        if (Delay) await Task.Delay(TimeSpan.FromSeconds(30), ct);
+        return new SelectionResult(Outcome, Outcome == SelectionOutcome.Selected ? input.SourceId : null);
     }
 }

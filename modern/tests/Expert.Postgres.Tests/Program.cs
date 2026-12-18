@@ -6,6 +6,7 @@ var connection = Environment.GetEnvironmentVariable("EXPERT_TEST_DATABASE")
     ?? throw new InvalidOperationException("Synthetic isolated test database required.");
 var scenario = "synthetic history " + Guid.NewGuid().ToString("N");
 Guid id;
+Guid reassessmentId;
 using (var dataSource = NpgsqlDataSource.Create(connection))
 {
     using var migration = dataSource.CreateCommand(File.ReadAllText("modern/db/001_history.sql"));
@@ -26,6 +27,11 @@ using (var dataSource = NpgsqlDataSource.Create(connection))
     var queue = new PostgresHumanFallbackQueue(dataSource);
     var task = queue.GetOrCreate(id, "insufficient_credit", DateTimeOffset.UtcNow);
     Check(queue.GetOrCreate(id, "provider_quota", DateTimeOffset.UtcNow).Id == task.Id, "Durable pending deduplication");
+    var reassess = new PostgresHumanReassessmentRepository(dataSource);
+    var request = reassess.Create(id, rev, scenario);
+    reassessmentId = request.Request.Id;
+    Check(reassess.Create(id, rev, scenario).Request.Id == reassessmentId, "Durable reassessment deduplication");
+    Check(reassess.TryAnswer(reassessmentId, "synthetic alternative human answer") == AnswerResult.Applied, "Human reassessment candidate");
     var budget = new PostgresAiBudgetLedger(dataSource);
     var month = new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
     var reservations = new bool[16];
@@ -40,10 +46,16 @@ using (var dataSource = NpgsqlDataSource.Create(connection))
     var queue = new PostgresHumanFallbackQueue(dataSource);
     var task = queue.Pending(100).Single(x => x.QuestionId == id);
     var q = new PostgresQuestionRepository(dataSource).Find(id)!;
+    var reassess = new PostgresHumanReassessmentRepository(dataSource);
+    var request = reassess.Find(reassessmentId)!;
+    Check(request.Request.VerifiedAnswer is null && request.Request.Candidate == "synthetic alternative human answer", "Pending candidate survives reopen and stays private");
+    Check(reassess.TryReview(reassessmentId, Guid.NewGuid(), true, DateTimeOffset.UtcNow) == ReviewResult.Conflict, "Stale reassessment revision");
+    Check(reassess.TryReview(reassessmentId, request.Request.AnswerRevision!.Value, true, DateTimeOffset.UtcNow) == ReviewResult.Applied, "Independent human review");
+    Check(reassess.Find(reassessmentId)!.Request.VerifiedAnswer == "synthetic alternative human answer", "New human response stored");
     Check(queue.TryResolve(task.Id, q.AnswerRevision!.Value, DateTimeOffset.UtcNow), "Fallback survives datasource reopen and resolves");
     Check(new PostgresAiBudgetLedger(dataSource).TryReserve(new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero), 0.3m, 0.1m) == false, "Budget survives datasource reopen");
     Check(new HistoryAnswerService(new PostgresQuestionRepository(dataSource)).Ask(scenario + " unrelated").Answer is null, "Unknown withheld");
 }
-Console.WriteLine("13 durable history and budget checks passed.");
+Console.WriteLine("19 durable history, budget and reassessment checks passed.");
 
 static void Check(bool condition, string name) { if (!condition) throw new Exception(name); }

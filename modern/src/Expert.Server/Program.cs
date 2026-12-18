@@ -14,6 +14,8 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 var historyConnection = builder.Configuration.GetConnectionString("ExpertHistory");
 var aiSettings = builder.Configuration.GetSection("Ai").Get<AiSettings>() ?? new AiSettings();
+if (aiSettings.MaximumProcessingMilliseconds is < 100 or > 8000)
+    throw new InvalidOperationException("Invalid AI processing deadline.");
 if (aiSettings.MonthlyBudgetEur is < 0m or > 1_000_000m)
     throw new InvalidOperationException("Invalid AI monthly budget.");
 if (string.IsNullOrWhiteSpace(historyConnection))
@@ -21,6 +23,7 @@ if (string.IsNullOrWhiteSpace(historyConnection))
     if (aiSettings.MonthlyBudgetEur > 0m)
         throw new InvalidOperationException("Positive AI budget requires durable shared storage.");
     builder.Services.AddSingleton<IQuestionRepository, InMemoryQuestionRepository>();
+    builder.Services.AddSingleton<IHumanReassessmentRepository, InMemoryHumanReassessmentRepository>();
     builder.Services.AddSingleton<IAiBudgetLedger, InMemoryAiBudgetLedger>();
     builder.Services.AddSingleton<IHumanFallbackQueue, InMemoryHumanFallbackQueue>();
 }
@@ -28,6 +31,7 @@ else
 {
     builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(historyConnection));
     builder.Services.AddSingleton<IQuestionRepository, PostgresQuestionRepository>();
+    builder.Services.AddSingleton<IHumanReassessmentRepository, PostgresHumanReassessmentRepository>();
     builder.Services.AddSingleton<IAiBudgetLedger, PostgresAiBudgetLedger>();
     builder.Services.AddSingleton<IHumanFallbackQueue, PostgresHumanFallbackQueue>();
 }
@@ -78,6 +82,34 @@ app.MapPost("/api/v1/human-fallback/{id:guid}/resolve", (Guid id, ResolveHumanFa
         return Results.Conflict(new { code = "source_unavailable" });
     return queue.TryResolve(id, request.Revision, DateTimeOffset.UtcNow) ? Results.NoContent() : Results.Conflict();
 });
+// Local demonstration only: authenticate request owners, experts and reviewers before production.
+var reassess = app.MapGroup("/api/v1/human-reassessment");
+reassess.MapPost("/", (RequestHumanReassessment request, IQuestionRepository questions, IHumanReassessmentRepository reviews) =>
+{
+    var source = questions.Find(request.QuestionId);
+    if (source is null) return Results.NotFound();
+    if (source.State != QuestionState.Verified || source.AnswerRevision != request.SourceRevision)
+        return Results.Conflict(new { code = "source_unavailable" });
+    return Results.Ok(ReassessmentStatus(reviews.Create(source.Id, request.SourceRevision, source.Text)));
+});
+reassess.MapGet("/", (IHumanReassessmentRepository reviews) => Results.Ok(reviews.Pending(100).Select(x =>
+    new HumanReassessmentTaskDto(x.Request.Id, x.SourceId, x.Request.Text,
+        x.Request.State == QuestionState.PendingVerification ? "pending_verification" : "pending_human",
+        x.Request.Candidate, x.Request.AnswerRevision))));
+reassess.MapGet("/{id:guid}", (Guid id, IHumanReassessmentRepository reviews) =>
+    reviews.Find(id) is { } item ? Results.Ok(ReassessmentStatus(item)) : Results.NotFound());
+reassess.MapPost("/{id:guid}/answer", (Guid id, AddAnswer request, IHumanReassessmentRepository reviews) =>
+    reviews.TryAnswer(id, request.Text) switch
+    {
+        AnswerResult.Applied => Results.NoContent(), AnswerResult.Missing => Results.NotFound(),
+        AnswerResult.AlreadyAnswered => Results.Conflict(), _ => Results.BadRequest()
+    });
+reassess.MapPost("/{id:guid}/review", (Guid id, ReviewDecision request, IHumanReassessmentRepository reviews) =>
+    reviews.TryReview(id, request.Revision, request.Approve, DateTimeOffset.UtcNow) switch
+    {
+        ReviewResult.Applied => Results.NoContent(), ReviewResult.Missing => Results.NotFound(),
+        ReviewResult.Conflict => Results.Conflict(), _ => Results.BadRequest()
+    });
 var questions = app.MapGroup("/api/v1/questions");
 questions.MapGet("/", (IQuestionRepository repository, int? offset, int? limit) =>
 {
@@ -138,3 +170,7 @@ static QuestionDto ToDto(Question q) => new(q.Id, q.Text, q.VerifiedAnswer, q.St
     QuestionState.PendingVerification => "pending_verification",
     _ => "pending_human"
 }, q.VerifiedAt);
+
+static HumanReassessmentDto ReassessmentStatus(HumanReassessment item) => new(item.Request.Id, item.SourceId, item.Request.Text,
+    item.Request.State switch { QuestionState.Verified => "resolved_human", QuestionState.PendingVerification => "pending_verification", _ => "pending_human" },
+    item.Request.VerifiedAnswer, item.Request.VerifiedAt, item.Request.State == QuestionState.Verified ? "verified_human" : null);

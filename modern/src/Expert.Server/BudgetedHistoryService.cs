@@ -34,11 +34,18 @@ public sealed class BudgetedHistoryService(HistoryAnswerService history, IQuesti
         if (selected is null) return Human(source.Id, "insufficient_credit");
         var config = configured.Single(m => m.Id == selected.Id);
         SelectionResult decision;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMilliseconds(settings.MaximumProcessingMilliseconds));
         try
         {
-            decision = await modelClient.SelectAsync(config, input, ct);
+            decision = await modelClient.SelectAsync(config, input, deadline.Token).WaitAsync(deadline.Token);
+            if (deadline.IsCancellationRequested) return Human(source.Id, "provider_timeout");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException)
+        catch (OperationCanceledException)
+        {
+            return Human(source.Id, "provider_timeout");
+        }
+        catch (Exception)
         {
             return Human(source.Id, "provider_unavailable");
         }
@@ -52,7 +59,7 @@ public sealed class BudgetedHistoryService(HistoryAnswerService history, IQuesti
         var fresh = questions.Find(source.Id);
         if (fresh is null || fresh.State != QuestionState.Verified || fresh.AnswerRevision != source.AnswerRevision)
             return Human(source.Id, "source_unavailable");
-        return new(fresh.Id, "verified_history", fresh.VerifiedAnswer, fresh.VerifiedAt);
+        return new(fresh.Id, "verified_history", fresh.VerifiedAnswer, fresh.VerifiedAt, Origin: "ai_from_verified_human", SourceRevision: fresh.AnswerRevision);
 
         HistoryAnswerDto Human(Guid id, string reason)
         {

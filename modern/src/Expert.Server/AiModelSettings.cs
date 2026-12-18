@@ -6,6 +6,7 @@ public sealed class AiSettings
 {
     public decimal MonthlyBudgetEur { get; set; }
     public bool AllowExternal { get; set; }
+    public int MaximumProcessingMilliseconds { get; set; } = 5000;
     public RoutingCriteria Criteria { get; set; } = new();
     public ModelSettings[] Models { get; set; } = [];
 }

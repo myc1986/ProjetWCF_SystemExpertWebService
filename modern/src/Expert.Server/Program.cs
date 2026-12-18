@@ -1,17 +1,25 @@
 using Expert.Domain;
 using Expert.Sdk;
 using Expert.Server;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 if (!builder.Environment.IsDevelopment())
-    throw new InvalidOperationException("The in-memory demonstration is not authorized for production.");
+    throw new InvalidOperationException("This demonstration is not authorized for production.");
 
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.ListenLocalhost(5080);
     options.Limits.MaxRequestBodySize = 32768;
 });
-builder.Services.AddSingleton<IQuestionRepository, InMemoryQuestionRepository>();
+var historyConnection = builder.Configuration.GetConnectionString("ExpertHistory");
+if (string.IsNullOrWhiteSpace(historyConnection))
+    builder.Services.AddSingleton<IQuestionRepository, InMemoryQuestionRepository>();
+else
+{
+    builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(historyConnection));
+    builder.Services.AddSingleton<IQuestionRepository, PostgresQuestionRepository>();
+}
 builder.Services.AddSingleton<HistoryAnswerService>();
 builder.Services.AddProblemDetails();
 var app = builder.Build();

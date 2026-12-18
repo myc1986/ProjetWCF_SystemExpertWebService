@@ -1,4 +1,4 @@
-"""Exercise the running local demonstration with synthetic data."""
+"""Exercise the local demonstration with synthetic data and fail-closed history."""
 import json
 import os
 import subprocess
@@ -37,17 +37,28 @@ with subprocess.Popen(
         else:
             raise RuntimeError("Server not ready")
         path = "/api/v1/questions"
-        status, q = call(path, {"text": "Question de test"})
-        assert status == 201 and q["answer"] is None
-        assert call(path, {"text": "QUESTION DE TEST"})[0] == 409
-        assert call(path, {"text": " "})[0] == 400
-        item = path + "/" + q["id"]
+        ask = "/api/v1/ask"
+        status, q = call(ask, {"text": "Question de test"})
+        assert status == 200 and q["answer"] is None and q["outcome"] == "pending_human"
+        assert call(ask, {"text": "QUESTION DE TEST"})[1]["questionId"] == q["questionId"]
+        assert call(ask, {"text": " "})[0] == 400
+        item = path + "/" + q["questionId"]
         assert call(item)[0] == 200
         assert call(item + "/answer", {"text": "oui"})[0] == 204
         assert call(item + "/answer", {"text": "non"})[0] == 409
-        assert call(item)[1]["answer"] == "oui"
+        assert call(item)[1]["answer"] is None
+        pending = call(ask, {"text": "question de test"})[1]
+        assert pending["outcome"] == "pending_verification" and pending["answer"] is None
+        review = call(item + "/review")[1]
+        assert review["candidate"] == "oui"
+        assert call(item + "/review", {"revision": "00000000-0000-0000-0000-000000000001", "approve": True})[0] == 409
+        assert call(item + "/review", {"revision": review["revision"], "approve": True})[0] == 204
+        answer = call(ask, {"text": "QUESTION DE TEST"})[1]
+        assert answer["outcome"] == "verified_history" and answer["answer"] == "oui" and answer["verifiedAt"]
+        assert answer["questionId"] == q["questionId"]
+        assert call(ask, {"text": "question sans rapport"})[1]["answer"] is None
         assert call(path + "?offset=-1")[0] == 400
-        print("HTTP smoke passed")
+        print("Verified history HTTP smoke passed")
     finally:
         if process.poll() is None:
             process.terminate()

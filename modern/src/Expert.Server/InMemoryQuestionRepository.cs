@@ -2,18 +2,29 @@ using Expert.Domain;
 
 namespace Expert.Server;
 
-// Demonstration only. Never use as a production database.
+// Demonstration only. Replace with shared durable storage before production.
 public sealed class InMemoryQuestionRepository : IQuestionRepository
 {
     private readonly object gate = new();
     private readonly Dictionary<Guid, Question> byId = new();
-    private readonly HashSet<string> keys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Guid> byKey = new(StringComparer.Ordinal);
+
+    public Question GetOrAdd(Question proposed)
+    {
+        lock (gate)
+        {
+            if (byKey.TryGetValue(proposed.Key, out var existing)) return byId[existing];
+            if (!TryAdd(proposed)) throw new InvalidOperationException("question_identity_collision");
+            return proposed;
+        }
+    }
 
     public bool TryAdd(Question question)
     {
         lock (gate)
         {
-            if (byId.ContainsKey(question.Id) || !keys.Add(question.Key)) return false;
+            if (byId.ContainsKey(question.Id) || byKey.ContainsKey(question.Key)) return false;
+            byKey.Add(question.Key, question.Id);
             byId.Add(question.Id, question);
             return true;
         }
@@ -36,10 +47,22 @@ public sealed class InMemoryQuestionRepository : IQuestionRepository
         lock (gate)
         {
             if (!byId.TryGetValue(id, out var question)) return AnswerResult.Missing;
-            if (question.Answer is not null) return AnswerResult.AlreadyAnswered;
-            try { byId[id] = question.WithAnswer(answer); }
+            if (question.State != QuestionState.PendingHuman) return AnswerResult.AlreadyAnswered;
+            try { byId[id] = question.WithHumanAnswer(answer); }
             catch (ArgumentException) { return AnswerResult.Invalid; }
             return AnswerResult.Applied;
+        }
+    }
+
+    public ReviewResult TryReview(Guid id, Guid revision, bool approve, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var question)) return ReviewResult.Missing;
+            try { byId[id] = approve ? question.Verify(revision, now) : question.Reject(revision); }
+            catch (InvalidOperationException) { return ReviewResult.Conflict; }
+            catch (ArgumentException) { return ReviewResult.Invalid; }
+            return ReviewResult.Applied;
         }
     }
 }

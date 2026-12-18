@@ -12,10 +12,26 @@ builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = 32768;
 });
 builder.Services.AddSingleton<IQuestionRepository, InMemoryQuestionRepository>();
+builder.Services.AddSingleton<HistoryAnswerService>();
 builder.Services.AddProblemDetails();
 var app = builder.Build();
 app.UseExceptionHandler();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
+app.MapPost("/api/v1/ask", (CreateQuestion request, HistoryAnswerService history) =>
+{
+    try
+    {
+        var result = history.Ask(request.Text);
+        var outcome = result.Outcome switch
+        {
+            AskOutcome.VerifiedHistory => "verified_history",
+            AskOutcome.PendingVerification => "pending_verification",
+            _ => "pending_human"
+        };
+        return Results.Ok(new HistoryAnswerDto(result.QuestionId, outcome, result.Answer, result.VerifiedAt));
+    }
+    catch (ArgumentException) { return Results.BadRequest(new { code = "invalid_text" }); }
+});
 var questions = app.MapGroup("/api/v1/questions");
 questions.MapGet("/", (IQuestionRepository repository, int? offset, int? limit) =>
 {
@@ -43,9 +59,30 @@ questions.MapPost("/{id:guid}/answer", (Guid id, AddAnswer request, IQuestionRep
     {
         AnswerResult.Applied => Results.NoContent(),
         AnswerResult.Missing => Results.NotFound(),
-        AnswerResult.AlreadyAnswered => Results.Conflict(new { code = "question_already_answered" }),
+        AnswerResult.AlreadyAnswered => Results.Conflict(new { code = "question_not_pending_human" }),
         _ => Results.BadRequest(new { code = "invalid_text" })
+    });
+// Local demo only. In production these two routes require authenticated reviewer authorization.
+questions.MapGet("/{id:guid}/review", (Guid id, IQuestionRepository repository) =>
+{
+    var q = repository.Find(id);
+    return q?.State == QuestionState.PendingVerification
+        ? Results.Ok(new ReviewCandidateDto(q.Id, q.Text, q.Candidate!, q.AnswerRevision!.Value))
+        : Results.NotFound();
+});
+questions.MapPost("/{id:guid}/review", (Guid id, ReviewDecision request, IQuestionRepository repository) =>
+    repository.TryReview(id, request.Revision, request.Approve, DateTimeOffset.UtcNow) switch
+    {
+        ReviewResult.Applied => Results.NoContent(),
+        ReviewResult.Missing => Results.NotFound(),
+        ReviewResult.Conflict => Results.Conflict(new { code = "stale_or_missing_candidate" }),
+        _ => Results.BadRequest(new { code = "invalid_review" })
     });
 app.Run();
 
-static QuestionDto ToDto(Question q) => new(q.Id, q.Text, q.Answer);
+static QuestionDto ToDto(Question q) => new(q.Id, q.Text, q.VerifiedAnswer, q.State switch
+{
+    QuestionState.Verified => "verified",
+    QuestionState.PendingVerification => "pending_verification",
+    _ => "pending_human"
+}, q.VerifiedAt);

@@ -1,7 +1,7 @@
 name: Modernisation .NET
 on:
   push:
-    branches: [expert/roadmap-modernisation]
+    branches: [expert/roadmap-modernisation, expert/w3-reconciliation]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -85,4 +85,4 @@ jobs:
           PGPASSWORD: synthetic_test_only
         run: |
           python -m pip install -r requirements-staging.txt
-          python -m unittest -v test_stage_postgres
+          python -m unittest -v test_stage_postgres test_reconciliation

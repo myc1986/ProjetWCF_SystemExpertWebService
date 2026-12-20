@@ -77,3 +77,12 @@ jobs:
         working-directory: ProjetWCF_SystemExpertWebService
         env:
           EXPERT_TEST_DATABASE: Host=127.0.0.1;Port=5432;Database=expert_test;Username=expert_test;Password=synthetic_test_only
+      - name: Rehearse synthetic legacy staging
+        working-directory: ProjetWCF_SystemExpertWebService/modern/migration
+        env:
+          EXPERT_STAGING_TEST: '1'
+          PGHOST: 127.0.0.1
+          PGPASSWORD: synthetic_test_only
+        run: |
+          python -m pip install -r requirements-staging.txt
+          python -m unittest -v test_stage_postgres

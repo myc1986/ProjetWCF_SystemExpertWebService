@@ -86,3 +86,41 @@ jobs:
         run: |
           python -m pip install -r requirements-staging.txt
           python -m unittest -v test_stage_postgres test_reconciliation
+  mysql-export:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic_test_only
+          MYSQL_DATABASE: bdd_service_web
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Native MySQL synthetic export
+        env:
+          MYSQL_PWD: synthetic_test_only
+        run: |
+          set -eu
+          mysql -h 127.0.0.1 -u root bdd_service_web <<'SQL'
+          CREATE TABLE questions(question_id INT PRIMARY KEY, question_contenu VARCHAR(500));
+          CREATE TABLE reponses(reponse_id INT PRIMARY KEY, reponse_contenu VARCHAR(500), question_fid INT);
+          INSERT INTO questions VALUES (1,'Question'),(2,'Sans réponse');
+          INSERT INTO reponses VALUES (10,'A',1),(11,'B',1);
+          SQL
+          mysql -h 127.0.0.1 -u root --default-character-set=utf8mb4 -B -N --raw < modern/migration/export_mysql.sql > "$RUNNER_TEMP/export.ndjson"
+          python modern/migration/prepare_legacy.py --input "$RUNNER_TEMP/export.ndjson" --dataset synthetic-mysql > "$RUNNER_TEMP/report.json"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert (r["inputRows"],r["pendingHuman"],r["pendingVerification"],r["verifiedRows"]) == (3,1,2,0)' "$RUNNER_TEMP/report.json"
+          mysql -h 127.0.0.1 -u root bdd_service_web -e "INSERT INTO reponses VALUES (12,'C',3)"
+          mysql -h 127.0.0.1 -u root --default-character-set=utf8mb4 -B -N --raw < modern/migration/export_mysql.sql > "$RUNNER_TEMP/orphan.ndjson"
+          set +e
+          python modern/migration/prepare_legacy.py --input "$RUNNER_TEMP/orphan.ndjson" --dataset synthetic-mysql
+          result=$?
+          set -e
+          test "$result" -eq 2
